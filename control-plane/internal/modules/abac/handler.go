@@ -1,11 +1,13 @@
 package abac
 
 import (
-	"encoding/json"
 	"net/http"
 
+	"github.com/authz-engine/control-plane/internal/core/httpx"
 	"github.com/go-chi/chi/v5"
 )
+
+const maxRequestBodyBytes int64 = 2 << 20 // 2 MiB
 
 type Handler struct {
 	svc Service
@@ -25,35 +27,41 @@ func (h *Handler) Routes() chi.Router {
 
 func (h *Handler) createPolicy(w http.ResponseWriter, r *http.Request) {
 	var req CreatePolicyRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
+	if decodeErr := httpx.DecodeJSONBody(w, r, &req, maxRequestBodyBytes); decodeErr != nil {
+		httpx.WriteError(w, r, decodeErr.Status, decodeErr.Code, decodeErr.Message)
 		return
 	}
 
 	if err := h.svc.CreatePolicy(r.Context(), req); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpx.WriteError(w, r, http.StatusInternalServerError, "policy_create_failed", "Failed to create policy")
 		return
 	}
 
-	w.WriteHeader(http.StatusCreated)
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{
+		"status": "created",
+		"id":     req.ID,
+	})
 }
 
 func (h *Handler) getPolicy(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "policyID")
 	p, err := h.svc.GetPolicy(r.Context(), id)
 	if err != nil {
-		http.Error(w, "Policy not found", http.StatusNotFound)
+		httpx.WriteError(w, r, http.StatusNotFound, "policy_not_found", "Policy not found")
 		return
 	}
 
-	json.NewEncoder(w).Encode(p)
+	httpx.WriteJSON(w, http.StatusOK, p)
 }
 
 func (h *Handler) deletePolicy(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "policyID")
 	if err := h.svc.DeletePolicy(r.Context(), id); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpx.WriteError(w, r, http.StatusInternalServerError, "policy_delete_failed", "Failed to delete policy")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"status": "deleted",
+		"id":     id,
+	})
 }

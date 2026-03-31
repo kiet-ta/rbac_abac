@@ -1,11 +1,13 @@
 package rbac
 
 import (
-	"encoding/json"
 	"net/http"
 
+	"github.com/authz-engine/control-plane/internal/core/httpx"
 	"github.com/go-chi/chi/v5"
 )
+
+const maxRequestBodyBytes int64 = 1 << 20 // 1 MiB
 
 type Handler struct {
 	svc Service
@@ -24,32 +26,38 @@ func (h *Handler) Routes() chi.Router {
 
 func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 	var req CreateRoleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if decodeErr := httpx.DecodeJSONBody(w, r, &req, maxRequestBodyBytes); decodeErr != nil {
+		httpx.WriteError(w, r, decodeErr.Status, decodeErr.Code, decodeErr.Message)
 		return
 	}
 
 	if err := h.svc.CreateRole(r.Context(), req); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpx.WriteError(w, r, http.StatusInternalServerError, "role_create_failed", "Failed to create role")
 		return
 	}
 
-	w.WriteHeader(http.StatusCreated)
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{
+		"status": "created",
+		"id":     req.ID,
+	})
 }
 
 func (h *Handler) addPermission(w http.ResponseWriter, r *http.Request) {
 	var req AddPermissionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if decodeErr := httpx.DecodeJSONBody(w, r, &req, maxRequestBodyBytes); decodeErr != nil {
+		httpx.WriteError(w, r, decodeErr.Status, decodeErr.Code, decodeErr.Message)
 		return
 	}
 
 	req.RoleID = chi.URLParam(r, "roleID")
 
 	if err := h.svc.AddPermission(r.Context(), req); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpx.WriteError(w, r, http.StatusInternalServerError, "permission_add_failed", "Failed to add permission")
 		return
 	}
 
-	w.WriteHeader(http.StatusCreated)
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{
+		"status":  "created",
+		"role_id": req.RoleID,
+	})
 }

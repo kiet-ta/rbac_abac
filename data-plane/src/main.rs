@@ -1,11 +1,13 @@
 mod cache;
 mod engine;
+mod metrics;
 mod server;
 mod translator;
 
 use std::env;
 use std::net::SocketAddr;
 use tokio::signal;
+use tokio::time::{interval, Duration};
 use tonic::transport::Server;
 use tracing::{info, Level};
 
@@ -17,6 +19,8 @@ pub mod authzpb {
 use crate::cache::l1_moka::MokaCache;
 use crate::cache::l2_redis::RedisWrapper;
 use crate::cache::invalidation;
+use crate::metrics::http::run_metrics_server;
+use crate::metrics::snapshot as metrics_snapshot;
 use crate::server::handlers::AuthzServiceHandler;
 use authzpb::data_plane_service_server::DataPlaneServiceServer;
 
@@ -42,6 +46,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 4. Connect to Go Control Plane (for Cache Misses)
     let go_grpc_port = env::var("CONTROL_PLANE_GRPC_PORT").unwrap_or_else(|_| "50051".to_string());
     let go_grpc_url = format!("http://localhost:{}", go_grpc_port);
+    let fallback_timeout_ms = env::var("CONTROL_PLANE_FALLBACK_TIMEOUT_MS")
+        .unwrap_or_else(|_| "2000".to_string())
+        .parse::<u64>()
+        .unwrap_or(2000);
     
     // 5. Spawn Tokio background task for Redis Pub/Sub Cache Invalidation
     let subscriber_client = redis_client.clone();
@@ -52,6 +60,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         invalidation::listen_for_invalidations(subscriber_client, cache_ref, l2_ref).await;
     });
 
+    tokio::spawn(async move {
+        let mut ticker = interval(Duration::from_secs(60));
+
+        loop {
+            ticker.tick().await;
+            let snapshot = metrics_snapshot();
+            info!(
+                check_permission_requests_total = snapshot.check_permission_requests_total,
+                check_permission_allowed_total = snapshot.check_permission_allowed_total,
+                check_permission_denied_total = snapshot.check_permission_denied_total,
+                invalid_requests_total = snapshot.invalid_requests_total,
+                translate_ast_requests_total = snapshot.translate_ast_requests_total,
+                cache_l1_hits_total = snapshot.cache_l1_hits_total,
+                cache_l2_hits_total = snapshot.cache_l2_hits_total,
+                cache_fallback_total = snapshot.cache_fallback_total,
+                cache_fallback_success_total = snapshot.cache_fallback_success_total,
+                cache_fallback_errors_total = snapshot.cache_fallback_errors_total,
+                cache_fallback_latency_ms_total = snapshot.cache_fallback_latency_ms_total,
+                cache_fallback_latency_samples_total = snapshot.cache_fallback_latency_samples_total,
+                invalidation_events_total = snapshot.invalidation_events_total,
+                "Data plane metrics snapshot"
+            );
+        }
+    });
+
+    let metrics_http_port = env::var("DATA_PLANE_METRICS_PORT")
+        .unwrap_or_else(|_| "9090".to_string())
+        .parse::<u16>()
+        .unwrap_or(9090);
+
+    tokio::spawn(async move {
+        run_metrics_server(metrics_http_port).await;
+    });
+
     // 6. Build and Start Tonic gRPC Server
     let addr: SocketAddr = env::var("DATA_PLANE_GRPC_PORT")
         .unwrap_or_else(|_| "50052".to_string())
@@ -59,7 +101,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap();
     let addr_str = format!("0.0.0.0:{}", addr.port());
 
-    let authz_handler = AuthzServiceHandler::new(l1_cache, rdb, go_grpc_url).await?;
+    let authz_handler = AuthzServiceHandler::new(
+        l1_cache,
+        rdb,
+        go_grpc_url,
+        Duration::from_millis(fallback_timeout_ms),
+    )
+    .await?;
     let svc = DataPlaneServiceServer::new(authz_handler);
 
     info!("DataPlane gRPC Server listening on {}", addr_str);

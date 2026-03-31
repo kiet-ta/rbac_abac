@@ -12,6 +12,7 @@ type AppConfig struct {
 	HTTPPort    string `mapstructure:"CONTROL_PLANE_HTTP_PORT"`
 	GRPCPort    string `mapstructure:"CONTROL_PLANE_GRPC_PORT"`
 	AppEnv      string `mapstructure:"APP_ENV"`
+	AdminAPIKey string `mapstructure:"ADMIN_API_KEY"`
 }
 
 func Load() *AppConfig {

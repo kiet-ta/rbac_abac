@@ -11,10 +11,12 @@ tokio = { version = "1.36", features = ["full", "signal"] }
 tonic = "0.11"
 prost = "0.12"
 prost-types = "0.12"
+axum = "0.6"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+futures-util = "0.3"
 
 # Caching
 moka = { version = "0.12", features = ["future"] }

@@ -13,6 +13,7 @@ import (
 	"github.com/authz-engine/control-plane/internal/core/config"
 	"github.com/authz-engine/control-plane/internal/core/db"
 	"github.com/authz-engine/control-plane/internal/core/logger"
+	"github.com/authz-engine/control-plane/internal/core/security"
 	"github.com/authz-engine/control-plane/internal/modules/abac"
 	"github.com/authz-engine/control-plane/internal/modules/rbac"
 	"github.com/authz-engine/control-plane/internal/modules/tenant"
@@ -30,6 +31,14 @@ func main() {
 	// 2. Initialize Logger
 	log := logger.Init(cfg.AppEnv)
 	defer log.Sync()
+
+	if cfg.AppEnv == "production" && cfg.AdminAPIKey == "" {
+		log.Fatal("ADMIN_API_KEY must be provided in production")
+	}
+
+	if cfg.AdminAPIKey == "" {
+		log.Warn("ADMIN_API_KEY is not set; admin REST API authentication is disabled")
+	}
 
 	// 3. Connect to PostgreSQL
 	pool, err := db.NewNeonPool(context.Background(), cfg.DatabaseURL)
@@ -73,10 +82,15 @@ func main() {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID) // Generates X-Request-ID
 	r.Use(middleware.RealIP)
+	r.Use(middleware.Throttle(200))
+	r.Use(middleware.Timeout(30 * time.Second))
+	r.Use(security.HeadersMiddleware)
 	r.Use(logger.Middleware(log)) // Custom zap middleware logging request ID
 	r.Use(middleware.Recoverer)
+	r.Get("/metrics", security.MetricsHandler)
 
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(security.APIKeyAuthMiddleware(cfg.AdminAPIKey, log))
 		r.Mount("/tenants", tenantHandler.Routes())
 		r.Mount("/roles", rbacHandler.Routes())
 		r.Mount("/policies", abacHandler.Routes())

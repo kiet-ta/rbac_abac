@@ -107,10 +107,14 @@ Environment variables (see `.env.example`):
 - `CONTROL_PLANE_HTTP_PORT`
 - `CONTROL_PLANE_GRPC_PORT`
 - `DATA_PLANE_GRPC_PORT`
+- `DATA_PLANE_METRICS_PORT` (default `9090`)
+- `CONTROL_PLANE_FALLBACK_TIMEOUT_MS` (default `2000`)
+- `ADMIN_API_KEY` (required in production for admin REST APIs)
 
 ## API surface
 
 ### Control Plane REST (`/api/v1`)
+- Protected by API key header `X-Admin-API-Key` when `ADMIN_API_KEY` is configured.
 - `POST /tenants`
 - `GET /tenants/{tenantID}`
 - `POST /roles`
@@ -119,9 +123,40 @@ Environment variables (see `.env.example`):
 - `GET /policies/{policyID}`
 - `DELETE /policies/{policyID}`
 
+### API response UX conventions
+- Error responses are returned as structured JSON:
+	- `error.code`
+	- `error.message`
+	- `error.request_id`
+- This improves consistency, troubleshooting speed, and operator experience.
+
+### Control Plane Observability
+- `GET /metrics` (Prometheus-style counters for admin auth middleware)
+
 ### Data Plane gRPC
 - `DataPlaneService.CheckPermission`
 - `DataPlaneService.TranslateAST`
+
+### Data Plane Observability
+- `GET /metrics` on `DATA_PLANE_METRICS_PORT` (Prometheus-style runtime counters)
+- `GET /health` on `DATA_PLANE_METRICS_PORT` (liveness probe)
+- `GET /ready` on `DATA_PLANE_METRICS_PORT` (readiness probe)
+
+### Data Plane request guardrails
+- `CheckPermission` and `TranslateAst` enforce bounded input validation:
+	- max `policy_id` length
+	- max `tenant_id` length
+	- max context item count
+	- max context key/value sizes
+- Invalid requests are rejected early and tracked via `authz_data_plane_invalid_requests_total`.
+- AST depth is bounded to protect against pathological nested expressions.
+
+### Cross-service tracing and fallback telemetry
+- Data-plane now propagates incoming `x-request-id` metadata when calling control-plane fallback gRPC.
+- Fallback latency is exported via:
+	- `authz_data_plane_cache_fallback_latency_ms_total`
+	- `authz_data_plane_cache_fallback_latency_samples_total`
+	- `authz_data_plane_cache_fallback_latency_ms_avg`
 
 ### Control Plane internal gRPC
 - `ControlPlaneInternalService.GetPolicies`

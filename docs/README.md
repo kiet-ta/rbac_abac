@@ -15,6 +15,7 @@ Bộ tài liệu này phân tích chi tiết toàn bộ source code hiện tại
 5. Đọc checklist security/performance tại [05-security-performance-review.md](05-security-performance-review.md).
 6. Tra cứu khái niệm và syntax tại [06-concepts-syntax-glossary.md](06-concepts-syntax-glossary.md).
 7. Xem value thực tế qua sequence tại [07-sequence-and-practical-value.md](07-sequence-and-practical-value.md).
+8. Theo dõi roadmap triển khai nhánh improve tại [08-improve-implementation-roadmap.md](08-improve-implementation-roadmap.md).
 
 ## Sơ đồ điều hướng tài liệu
 ```mermaid

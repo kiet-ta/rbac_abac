@@ -1,11 +1,13 @@
 package tenant
 
 import (
-	"encoding/json"
 	"net/http"
 
+	"github.com/authz-engine/control-plane/internal/core/httpx"
 	"github.com/go-chi/chi/v5"
 )
+
+const maxRequestBodyBytes int64 = 1 << 20 // 1 MiB
 
 type Handler struct {
 	svc Service
@@ -24,26 +26,29 @@ func (h *Handler) Routes() chi.Router {
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var req CreateTenantRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if decodeErr := httpx.DecodeJSONBody(w, r, &req, maxRequestBodyBytes); decodeErr != nil {
+		httpx.WriteError(w, r, decodeErr.Status, decodeErr.Code, decodeErr.Message)
 		return
 	}
 
 	if err := h.svc.CreateTenant(r.Context(), req); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpx.WriteError(w, r, http.StatusInternalServerError, "tenant_create_failed", "Failed to create tenant")
 		return
 	}
 
-	w.WriteHeader(http.StatusCreated)
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{
+		"status": "created",
+		"id":     req.ID,
+	})
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "tenantID")
 	t, err := h.svc.GetTenant(r.Context(), id)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		httpx.WriteError(w, r, http.StatusNotFound, "tenant_not_found", "Tenant not found")
 		return
 	}
 
-	json.NewEncoder(w).Encode(t)
+	httpx.WriteJSON(w, http.StatusOK, t)
 }

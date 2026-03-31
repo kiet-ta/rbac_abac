@@ -52,8 +52,14 @@ func (s *svcImpl) CreatePolicy(ctx context.Context, req CreatePolicyRequest) err
 
 	// PUBLISH Invalidation Event to Redis
 	event := map[string]string{"policy_id": p.ID}
-	eventJSON, _ := json.Marshal(event)
-	_ = s.rdb.Publish(ctx, "authz:cache_invalidation", eventJSON).Err()
+	eventJSON, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("failed to marshal invalidation event: %w", err)
+	}
+
+	if err := s.rdb.Publish(ctx, "authz:cache_invalidation", eventJSON).Err(); err != nil {
+		return fmt.Errorf("failed to publish invalidation event: %w", err)
+	}
 
 	return nil
 }
@@ -69,8 +75,14 @@ func (s *svcImpl) DeletePolicy(ctx context.Context, id string) error {
 
 	// PUBLISH Invalidation Event to Redis
 	event := map[string]string{"policy_id": id}
-	eventJSON, _ := json.Marshal(event)
-	_ = s.rdb.Publish(ctx, "authz:cache_invalidation", eventJSON).Err()
+	eventJSON, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("failed to marshal invalidation event: %w", err)
+	}
+
+	if err := s.rdb.Publish(ctx, "authz:cache_invalidation", eventJSON).Err(); err != nil {
+		return fmt.Errorf("failed to publish invalidation event: %w", err)
+	}
 
 	return nil
 }

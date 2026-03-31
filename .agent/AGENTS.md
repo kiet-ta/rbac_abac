@@ -1,0 +1,72 @@
+# AGENTS Execution Playbook
+
+## Objective
+Run iterative, rule-compliant development cycles on branch `improve` focused on:
+- Security
+- Scalability
+- Maintainability
+- Performance
+- Operator UX / Developer UX
+
+## Mandatory skill/workflow routing (from AI_Docs)
+For every cycle, select and apply:
+- Workflow: `deep-review`
+- Workflow: `explain-architect`
+- Skill: `backend-development`
+- Skill: `databases`
+- Skill: `skill-security-analyzer`
+- Skill: `docs-write`
+- Skill: `mermaidjs-v11`
+- Rules: `.agent/rules/project_rules.md`
+
+## Development cycle (repeat)
+1. Baseline check
+   - Build/test current services.
+   - Record blockers.
+2. Plan
+   - Create P0/P1/P2 scoped tasks.
+   - Pick 1-3 highest impact tasks per cycle.
+3. Implement
+   - Keep diffs minimal and backward compatible.
+   - No cross-module DB queries.
+   - Keep contract aligned to `contracts/authz_ast.proto`.
+4. Validate
+   - Run compile/tests for touched components.
+   - Verify no new silent failures.
+5. Document
+   - Update `CONTINUITY.md` and docs.
+   - Add architectural notes and risks.
+
+## Quality gates
+- No hardcoded secrets.
+- Input validation for public endpoints.
+- Structured logs for important failures.
+- Correlation ID propagation remains intact.
+- Production-impacting changes documented.
+
+## Current branch
+- `improve`
+
+## Iteration snapshot (latest)
+- Completed:
+   - Input validation hardening for Control Plane write handlers.
+   - Silent failure removal for Redis invalidation publish.
+   - HTTP throttling, timeout, and secure headers middleware.
+   - Configurable API key auth for admin REST routes.
+   - Rust SQL translator fixes + unit tests.
+   - Control-plane `/metrics` endpoint for admin auth counters.
+   - Data-plane metrics counters and periodic snapshot logs.
+   - Structured admin auth audit logs with request correlation and reason tags.
+   - Data-plane HTTP `/metrics` exporter on configurable port.
+   - Data-plane gRPC fallback channel reuse + timeout/error counters.
+   - Configurable fallback timeout and fallback success metrics.
+   - Evaluator IN-operator robustness and expanded unit tests.
+   - Standardized API response shape for control-plane handlers (heuristic UX consistency).
+   - Data-plane health/readiness probe endpoints for operator UX.
+   - Shared control-plane request decoder to enforce consistent security validation.
+   - Data-plane gRPC input guardrails and invalid-request metrics.
+   - Cross-service request ID propagation and fallback latency telemetry.
+   - AST depth guardrails with regression tests for nested policy safety.
+- Next:
+   - Go test coverage once toolchain is present.
+   - Optional OpenTelemetry exporter path.
