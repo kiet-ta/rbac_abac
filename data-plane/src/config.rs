@@ -14,6 +14,7 @@ pub struct AppConfig {
     pub otel_exporter_otlp_endpoint: Option<String>,
     pub otel_service_name: String,
     pub otel_traces_sampler_ratio: f64,
+    pub otel_export_timeout_ms: u64,
 }
 
 impl AppConfig {
@@ -70,6 +71,11 @@ impl AppConfig {
             .parse::<f64>()
             .map_err(|_| "OTEL_TRACES_SAMPLER_RATIO must be a valid number between 0.0 and 1.0")?;
 
+        let otel_export_timeout_ms = env::var("OTEL_EXPORT_TIMEOUT_MS")
+            .unwrap_or_else(|_| "5000".to_string())
+            .parse::<u64>()
+            .map_err(|_| "OTEL_EXPORT_TIMEOUT_MS must be a valid number")?;
+
         let cfg = Self {
             app_env,
             redis_url,
@@ -83,6 +89,7 @@ impl AppConfig {
             otel_exporter_otlp_endpoint,
             otel_service_name,
             otel_traces_sampler_ratio,
+            otel_export_timeout_ms,
         };
 
         cfg.validate()?;
@@ -162,6 +169,10 @@ impl AppConfig {
             );
         }
 
+        if self.otel_export_timeout_ms < 100 || self.otel_export_timeout_ms > 30_000 {
+            return Err("OTEL_EXPORT_TIMEOUT_MS must be between 100 and 30000".to_string());
+        }
+
         Ok(())
     }
 }
@@ -184,6 +195,7 @@ mod tests {
             otel_exporter_otlp_endpoint: None,
             otel_service_name: "authz-data-plane".to_string(),
             otel_traces_sampler_ratio: 1.0,
+            otel_export_timeout_ms: 5000,
         }
     }
 
@@ -297,5 +309,19 @@ mod tests {
         let mut cfg = base();
         cfg.control_plane_fallback_backoff_ms = 5;
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_otel_export_timeout_too_low() {
+        let mut cfg = base();
+        cfg.otel_export_timeout_ms = 50;
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn accepts_otel_export_timeout_within_bounds() {
+        let mut cfg = base();
+        cfg.otel_export_timeout_ms = 5000;
+        assert!(cfg.validate().is_ok());
     }
 }

@@ -58,6 +58,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let metrics_http_port = cfg.data_plane_metrics_port;
     let data_plane_grpc_port = cfg.data_plane_grpc_port;
     let fallback_timeout_ms = cfg.control_plane_fallback_timeout_ms;
+    let fallback_retries = cfg.control_plane_fallback_retries;
+    let fallback_backoff_ms = cfg.control_plane_fallback_backoff_ms;
     
     // 6. Spawn Tokio background task for Redis Pub/Sub Cache Invalidation
     let subscriber_client = redis_client.clone();
@@ -83,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cache_l1_hits_total = snapshot.cache_l1_hits_total,
                 cache_l2_hits_total = snapshot.cache_l2_hits_total,
                 cache_fallback_total = snapshot.cache_fallback_total,
+                cache_fallback_retry_total = snapshot.cache_fallback_retry_total,
                 cache_fallback_success_total = snapshot.cache_fallback_success_total,
                 cache_fallback_errors_total = snapshot.cache_fallback_errors_total,
                 cache_fallback_latency_ms_total = snapshot.cache_fallback_latency_ms_total,
@@ -106,6 +109,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         rdb,
         go_grpc_url,
         Duration::from_millis(fallback_timeout_ms),
+        fallback_retries,
+        fallback_backoff_ms,
     )
     .await?;
     let svc = DataPlaneServiceServer::new(authz_handler);

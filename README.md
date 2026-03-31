@@ -110,14 +110,18 @@ Environment variables (see `.env.example`):
 - `DATA_PLANE_GRPC_PORT`
 - `DATA_PLANE_METRICS_PORT` (default `9090`)
 - `CONTROL_PLANE_FALLBACK_TIMEOUT_MS` (default `2000`)
+- `CONTROL_PLANE_FALLBACK_RETRIES` (default `2`, allowed `0..5`)
+- `CONTROL_PLANE_FALLBACK_BACKOFF_MS` (default `100`, allowed `10..2000`)
 - `ADMIN_API_KEY` (required in production for admin REST APIs)
 - `OTEL_EXPORTER_OTLP_ENDPOINT` (optional OTLP collector endpoint, e.g. `http://otel-collector:4317`)
 - `OTEL_SERVICE_NAME` (optional service name for traces, default `authz-data-plane`)
 - `OTEL_TRACES_SAMPLER_RATIO` (optional ratio in `[0.0..1.0]`, default `1.0`)
+- `OTEL_EXPORT_TIMEOUT_MS` (optional OTLP export timeout in ms, allowed `100..30000`, default `5000`)
 
 Production startup safeguards:
 - Data-plane enforces `APP_ENV` allowlist (`development`, `test`, `staging`, `production`).
 - Data-plane validates `CONTROL_PLANE_FALLBACK_TIMEOUT_MS` range (`100..10000`).
+- Data-plane validates fallback retry and backoff bounds to avoid runaway retry storms.
 - Data-plane requires different values for gRPC and metrics ports.
 - Data-plane verifies Redis connectivity during startup.
 - In production, `CONTROL_PLANE_GRPC_HOST` cannot be `localhost`.
@@ -125,6 +129,7 @@ Production startup safeguards:
 - In production, `REDIS_URL` must use `rediss://`.
 - If `OTEL_EXPORTER_OTLP_ENDPOINT` is configured, data-plane enables OTLP tracing export.
 - In production, OTLP endpoint must use `https://`.
+- OTLP export timeout is bounded to avoid stalled exporter calls impacting runtime stability.
 - Control-plane performs startup config validation for required DB/Redis/port settings.
 - Data-plane uses a centralized typed config loader with validation and regression tests.
 
@@ -177,10 +182,13 @@ Probe UX conventions:
 
 ### Cross-service tracing and fallback telemetry
 - Data-plane now propagates incoming `x-request-id` metadata when calling control-plane fallback gRPC.
+- Data-plane forwards W3C trace context metadata (`traceparent`, `tracestate`) and `baggage` with size guards.
+- Fallback client errors returned to callers are sanitized to avoid leaking internal transport details.
 - Fallback latency is exported via:
 	- `authz_data_plane_cache_fallback_latency_ms_total`
 	- `authz_data_plane_cache_fallback_latency_samples_total`
 	- `authz_data_plane_cache_fallback_latency_ms_avg`
+- Fallback retry attempts are exported via `authz_data_plane_cache_fallback_retry_total`.
 
 ### Control Plane internal gRPC
 - `ControlPlaneInternalService.GetPolicies`

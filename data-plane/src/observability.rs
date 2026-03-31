@@ -7,6 +7,7 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::Layer;
+use std::time::Duration;
 
 use crate::config::AppConfig;
 
@@ -34,7 +35,8 @@ pub fn init_tracing(cfg: &AppConfig) -> Result<TracingMode, Box<dyn std::error::
             .with_exporter(
                 opentelemetry_otlp::new_exporter()
                     .tonic()
-                    .with_endpoint(endpoint.clone()),
+                    .with_endpoint(endpoint.clone())
+                    .with_timeout(Duration::from_millis(cfg.otel_export_timeout_ms)),
             )
             .with_trace_config(
                 trace::config()

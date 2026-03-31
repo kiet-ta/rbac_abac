@@ -76,6 +76,13 @@ For every cycle, select and apply:
    - Optional OpenTelemetry OTLP tracing exporter path with startup-safe stdout fallback.
    - OTLP config validation and regression tests (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`).
    - OTEL sampling ratio support (`OTEL_TRACES_SAMPLER_RATIO`) and HTTPS-only OTLP endpoint policy in production.
+   - Configurable fallback retries/backoff with capped exponential delay for control-plane fallback.
+   - Trace context compatibility via `traceparent` propagation on fallback gRPC calls.
+   - Redacted/truncated policy references in logs to reduce sensitive identifier exposure.
+   - Rewrote detailed delta documentation in `docs/09-improve-branch-delta-report.md` with field/function/flow mapping and Mermaid diagrams.
+   - Added W3C trace context sanitation (`traceparent`, `tracestate`) and bounded `baggage` propagation.
+   - Sanitized fallback upstream errors returned to callers to avoid leaking internal transport details.
+   - Added bounded OTLP export timeout tuning (`OTEL_EXPORT_TIMEOUT_MS`) for collector resiliency.
 - Next:
    - Go test coverage once toolchain is present.
-   - Add OTEL propagation compatibility checks and retry/backoff tuning profile.
+   - Add OTEL collector export resiliency tuning and trace-context conformance checks.

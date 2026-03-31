@@ -83,10 +83,17 @@ Each cycle uses:
   - Implemented optional OTLP tracing exporter path with startup-safe fallback to stdout tracing.
   - Added OTLP config validation (`OTEL_EXPORTER_OTLP_ENDPOINT` scheme + non-empty `OTEL_SERVICE_NAME`) and regression tests.
   - Added configurable OTEL trace sampling ratio and production-safe HTTPS-only OTLP endpoint guard.
+  - Added configurable control-plane fallback retries/backoff with capped exponential delay.
+  - Added fallback retry telemetry and `traceparent` propagation compatibility to control-plane fallback gRPC.
+  - Reduced potential sensitive log exposure by logging policy references in redacted/truncated form.
+  - Rewrote full detailed delta report in docs with field/function/flow transitions and Mermaid diagrams.
+  - Added trace metadata sanitation guards for `traceparent`/`tracestate`/`baggage` before fallback propagation.
+  - Sanitized fallback error responses to avoid exposing internal transport details to callers.
+  - Added configurable OTLP export timeout tuning with bounded validation for collector resiliency.
 - Blocked:
   - Go runtime validation blocked in this environment (`go` not installed).
 
 ## Next cycle focus
 1. Add integration tests for control-plane handler validation paths once Go toolchain is available.
 2. Add middleware tests for admin auth (`disabled`, `missing_key`, `invalid_key`, `authorized`) once Go toolchain is available.
-3. Add OTEL propagation interoperability checks and collector retry/backoff tuning profile.
+3. Add OTEL collector export retry/backoff tuning profile and trace-context conformance integration tests.

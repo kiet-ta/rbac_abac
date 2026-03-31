@@ -16,6 +16,7 @@ Bộ tài liệu này phân tích chi tiết toàn bộ source code hiện tại
 6. Tra cứu khái niệm và syntax tại [06-concepts-syntax-glossary.md](06-concepts-syntax-glossary.md).
 7. Xem value thực tế qua sequence tại [07-sequence-and-practical-value.md](07-sequence-and-practical-value.md).
 8. Theo dõi roadmap triển khai nhánh improve tại [08-improve-implementation-roadmap.md](08-improve-implementation-roadmap.md).
+9. Xem báo cáo delta chi tiết field/function/flow tại [09-improve-branch-delta-report.md](09-improve-branch-delta-report.md).
 
 ## Sơ đồ điều hướng tài liệu
 ```mermaid
@@ -28,6 +29,8 @@ flowchart TD
     E --> F[05 Security & Performance Review]
     F --> G[06 Concepts & Syntax Glossary]
     G --> H[07 Sequence & Practical Value]
+    H --> I[08 Improve Roadmap]
+    I --> J[09 Detailed Delta Report]
 ```
 
 ## Quy tắc phân tích đã áp dụng

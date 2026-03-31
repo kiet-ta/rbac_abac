@@ -53,17 +53,26 @@ Done:
 - Added optional OpenTelemetry OTLP exporter path with safe stdout fallback when not configured.
 - Added OTLP config validation guards and regression tests.
 - Added OTEL trace sampling ratio support and production HTTPS-only OTLP endpoint guard.
+- Added control-plane fallback retries/backoff guardrails with capped exponential strategy.
+- Added trace context (`traceparent`) propagation compatibility on fallback gRPC requests.
+- Added fallback retry telemetry and redacted policy logging to reduce sensitive identifier exposure.
+- Rewrote comprehensive delta report in docs including field/function/flow transitions and Mermaid diagrams.
+- Added trace metadata sanitation guards for `traceparent`, `tracestate`, and `baggage` propagation.
+- Sanitized fallback error responses to avoid leaking internal upstream transport details.
+- Added OTLP export timeout tuning via config guardrails for collector resiliency.
 
 Now:
 - Continue iterative implementation for integration testing and OpenTelemetry exporter path.
 - Continue iterative implementation for Go-side test coverage and OpenTelemetry sampling/secure transport profile.
 - Continue iterative implementation for OTEL propagation compatibility and retry/backoff tuning.
+- Continue iterative implementation for OTEL collector export resiliency and trace-context conformance checks.
 
 Next:
 - Add Go tests for handler validation and middleware behavior when toolchain is available.
 - Add optional external metrics exporter path (Prometheus/OpenTelemetry).
 - Add Go middleware tests for admin auth decision branches when toolchain is available.
 - Add OTEL propagation interoperability and collector resiliency tuning tests.
+- Add Go-side tests once toolchain is available for auth middleware and readiness handlers.
 
 
 Open questions (UNCONFIRMED if needed):
@@ -113,6 +122,14 @@ Working set (files/ids/commands):
   - data-plane/src/observability.rs
   - data-plane/Cargo.toml
   - data-plane/src/config.rs
+  - data-plane/src/server/handlers.rs
+  - data-plane/src/metrics/mod.rs
+  - data-plane/src/main.rs
+  - docs/09-improve-branch-delta-report.md
+  - docs/README.md
+  - data-plane/src/server/handlers.rs
+  - data-plane/src/observability.rs
+  - data-plane/src/config.rs
 - Commands:
-  - `cargo test` (pass, includes 21 tests)
+  - `cargo test` (pass, includes 30 tests)
   - `go test ./...` (blocked: go not installed)

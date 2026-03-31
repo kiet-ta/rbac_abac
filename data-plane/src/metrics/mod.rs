@@ -11,6 +11,7 @@ static TRANSLATE_AST_REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static CACHE_L1_HITS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static CACHE_L2_HITS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static CACHE_FALLBACK_TOTAL: AtomicU64 = AtomicU64::new(0);
+static CACHE_FALLBACK_RETRY_TOTAL: AtomicU64 = AtomicU64::new(0);
 static CACHE_FALLBACK_SUCCESS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static CACHE_FALLBACK_ERRORS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static CACHE_FALLBACK_LATENCY_MS_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -28,6 +29,7 @@ pub struct MetricsSnapshot {
     pub cache_l1_hits_total: u64,
     pub cache_l2_hits_total: u64,
     pub cache_fallback_total: u64,
+    pub cache_fallback_retry_total: u64,
     pub cache_fallback_success_total: u64,
     pub cache_fallback_errors_total: u64,
     pub cache_fallback_latency_ms_total: u64,
@@ -67,6 +69,10 @@ pub fn inc_cache_fallback() {
     CACHE_FALLBACK_TOTAL.fetch_add(1, Ordering::Relaxed);
 }
 
+pub fn inc_cache_fallback_retry() {
+    CACHE_FALLBACK_RETRY_TOTAL.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn inc_cache_fallback_success() {
     CACHE_FALLBACK_SUCCESS_TOTAL.fetch_add(1, Ordering::Relaxed);
 }
@@ -94,6 +100,7 @@ pub fn snapshot() -> MetricsSnapshot {
         cache_l1_hits_total: CACHE_L1_HITS_TOTAL.load(Ordering::Relaxed),
         cache_l2_hits_total: CACHE_L2_HITS_TOTAL.load(Ordering::Relaxed),
         cache_fallback_total: CACHE_FALLBACK_TOTAL.load(Ordering::Relaxed),
+        cache_fallback_retry_total: CACHE_FALLBACK_RETRY_TOTAL.load(Ordering::Relaxed),
         cache_fallback_success_total: CACHE_FALLBACK_SUCCESS_TOTAL.load(Ordering::Relaxed),
         cache_fallback_errors_total: CACHE_FALLBACK_ERRORS_TOTAL.load(Ordering::Relaxed),
         cache_fallback_latency_ms_total: CACHE_FALLBACK_LATENCY_MS_TOTAL.load(Ordering::Relaxed),
@@ -135,6 +142,9 @@ authz_data_plane_cache_l2_hits_total {}\n\
 # HELP authz_data_plane_cache_fallback_total Total fallback calls to control plane\n\
 # TYPE authz_data_plane_cache_fallback_total counter\n\
 authz_data_plane_cache_fallback_total {}\n\
+# HELP authz_data_plane_cache_fallback_retry_total Total fallback retry attempts\n\
+# TYPE authz_data_plane_cache_fallback_retry_total counter\n\
+authz_data_plane_cache_fallback_retry_total {}\n\
 # HELP authz_data_plane_cache_fallback_success_total Total successful fallback responses from control plane\n\
 # TYPE authz_data_plane_cache_fallback_success_total counter\n\
 authz_data_plane_cache_fallback_success_total {}\n\
@@ -161,6 +171,7 @@ authz_data_plane_invalidation_events_total {}\n",
         s.cache_l1_hits_total,
         s.cache_l2_hits_total,
         s.cache_fallback_total,
+        s.cache_fallback_retry_total,
         s.cache_fallback_success_total,
         s.cache_fallback_errors_total,
         s.cache_fallback_latency_ms_total,
@@ -181,6 +192,7 @@ mod tests {
         assert!(output.contains("authz_data_plane_cache_l1_hits_total"));
         assert!(output.contains("authz_data_plane_invalid_requests_total"));
         assert!(output.contains("authz_data_plane_cache_fallback_success_total"));
+        assert!(output.contains("authz_data_plane_cache_fallback_retry_total"));
         assert!(output.contains("authz_data_plane_cache_fallback_errors_total"));
         assert!(output.contains("authz_data_plane_cache_fallback_latency_ms_avg"));
     }

@@ -1,6 +1,6 @@
 use tonic::{Request, Response, Status};
 use tonic::transport::{Channel, Endpoint};
-use tracing::{info, info_span, Instrument};
+use tracing::{info, info_span, warn, Instrument};
 use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
@@ -22,6 +22,9 @@ const MAX_TENANT_ID_LEN: usize = 128;
 const MAX_CONTEXT_ITEMS: usize = 128;
 const MAX_CONTEXT_KEY_LEN: usize = 128;
 const MAX_CONTEXT_VALUE_LEN: usize = 2048;
+const MAX_TRACEPARENT_LEN: usize = 256;
+const MAX_TRACESTATE_LEN: usize = 512;
+const MAX_BAGGAGE_LEN: usize = 1024;
 
 pub struct AuthzServiceHandler {
     l1_cache: MokaCache,
@@ -55,7 +58,14 @@ impl AuthzServiceHandler {
     }
 
     // Helper: Dual Layer Cache + Fallback to Go HTTP/gRPC
-    async fn fetch_policy_ast(&self, policy_id: &str, req_id: &str, traceparent: Option<&str>) -> Result<AstNode, Status> {
+    async fn fetch_policy_ast(
+        &self,
+        policy_id: &str,
+        req_id: &str,
+        traceparent: Option<&str>,
+        tracestate: Option<&str>,
+        baggage: Option<&str>,
+    ) -> Result<AstNode, Status> {
         let policy_log_ref = safe_policy_ref(policy_id);
 
         // 1. Check L1 Moka
@@ -94,6 +104,18 @@ impl AuthzServiceHandler {
                 }
             }
 
+            if let Some(tracestate_value) = tracestate {
+                if let Ok(metadata_value) = tracestate_value.parse() {
+                    req.metadata_mut().insert("tracestate", metadata_value);
+                }
+            }
+
+            if let Some(baggage_value) = baggage {
+                if let Ok(metadata_value) = baggage_value.parse() {
+                    req.metadata_mut().insert("baggage", metadata_value);
+                }
+            }
+
             let fallback_start = Instant::now();
             let res = client.get_policies(req).await;
             metrics::observe_cache_fallback_latency_ms(fallback_start.elapsed().as_millis() as u64);
@@ -127,7 +149,13 @@ impl AuthzServiceHandler {
                     }
 
                     metrics::inc_cache_fallback_error();
-                    return Err(Status::internal(format!("Control plane fallback failed: {}", err)));
+                    warn!(
+                        code = ?err.code(),
+                        message = %err.message(),
+                        policy_ref = %policy_log_ref,
+                        "Control-plane fallback failed"
+                    );
+                    return Err(Status::internal("Control plane fallback unavailable"));
                 }
             }
         }
@@ -158,6 +186,13 @@ fn safe_policy_ref(policy_id: &str) -> String {
     format!("{}... (len={})", prefix, policy_id.chars().count())
 }
 
+fn sanitize_header(value: Option<&str>, max_len: usize) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && v.len() <= max_len)
+        .map(ToOwned::to_owned)
+}
+
 #[tonic::async_trait]
 impl DataPlaneService for AuthzServiceHandler {
     
@@ -172,11 +207,30 @@ impl DataPlaneService for AuthzServiceHandler {
             .unwrap_or("unknown")
             .to_string();
 
-        let traceparent = request
+        let traceparent = sanitize_header(
+            request
             .metadata()
             .get("traceparent")
             .and_then(|v| v.to_str().ok())
-            .map(|v| v.to_string());
+            ,
+            MAX_TRACEPARENT_LEN,
+        );
+
+        let tracestate = sanitize_header(
+            request
+                .metadata()
+                .get("tracestate")
+                .and_then(|v| v.to_str().ok()),
+            MAX_TRACESTATE_LEN,
+        );
+
+        let baggage = sanitize_header(
+            request
+                .metadata()
+                .get("baggage")
+                .and_then(|v| v.to_str().ok()),
+            MAX_BAGGAGE_LEN,
+        );
             
         // Create an OpenTelemetry Span using the correlation trace ID
         let span = info_span!("check_permission", request_id = %req_id);
@@ -215,7 +269,13 @@ impl DataPlaneService for AuthzServiceHandler {
             info!(policy_ref = %safe_policy_ref(&req.policy_id), "Validating permission request");
 
             let ast = self
-                .fetch_policy_ast(&req.policy_id, &req_id, traceparent.as_deref())
+                .fetch_policy_ast(
+                    &req.policy_id,
+                    &req_id,
+                    traceparent.as_deref(),
+                    tracestate.as_deref(),
+                    baggage.as_deref(),
+                )
                 .await?;
             
             // Execute the rule engine in-memory
@@ -273,7 +333,7 @@ impl DataPlaneService for AuthzServiceHandler {
 
 #[cfg(test)]
 mod tests {
-    use super::{backoff_for_attempt, should_retry};
+    use super::{backoff_for_attempt, sanitize_header, should_retry};
     use tonic::{Code, Status};
 
     #[test]
@@ -295,5 +355,18 @@ mod tests {
         assert_eq!(backoff_for_attempt(100, 1), 200);
         assert_eq!(backoff_for_attempt(100, 2), 400);
         assert_eq!(backoff_for_attempt(1000, 4), 2000);
+    }
+
+    #[test]
+    fn sanitize_header_accepts_valid_value() {
+        let value = sanitize_header(Some("00-abcd-ef01-01"), 64);
+        assert_eq!(value.as_deref(), Some("00-abcd-ef01-01"));
+    }
+
+    #[test]
+    fn sanitize_header_rejects_oversized_or_empty() {
+        assert!(sanitize_header(Some(""), 8).is_none());
+        assert!(sanitize_header(Some("      "), 8).is_none());
+        assert!(sanitize_header(Some("too-long-value"), 4).is_none());
     }
 }
