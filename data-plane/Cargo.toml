@@ -1,0 +1,32 @@
+[package]
+name = "data-plane"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Async Runtime
+tokio = { version = "1.36", features = ["full", "signal"] }
+
+# gRPC & Protobuf
+tonic = "0.11"
+prost = "0.12"
+prost-types = "0.12"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Caching
+moka = { version = "0.12", features = ["future"] }
+redis = { version = "0.24", features = ["tokio-comp"] }
+
+# Safe SQL Building
+sea-query = "0.30"
+
+# Logging and Tracing
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tracing-opentelemetry = "0.22"
+
+[build-dependencies]
+tonic-build = "0.11"

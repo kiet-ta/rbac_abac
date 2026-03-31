@@ -1,0 +1,18 @@
+# General
+.env
+.DS_Store
+*.exe
+
+# Go (Control Plane)
+control-plane/bin/
+control-plane/vendor/
+
+# Rust (Data Plane)
+data-plane/target/
+data-plane/**/*.rs.bk
+data-plane/Cargo.lock
+
+# IDEs and Editors
+.idea/
+.vscode/
+*.swp

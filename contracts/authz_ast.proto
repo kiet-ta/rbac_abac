@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package authz;
+
+option go_package = "github.com/authz-engine/control-plane/contracts/authz;authz";
+
+// ----------------------------------------------------------------------------
+// 1. Abstract Syntax Tree (AST) Data Structures
+// ----------------------------------------------------------------------------
+
+// ASTNode represents a single node in the policy condition tree.
+// It can be a logical operator (And, Or, Not) or a comparison operator.
+message ASTNode {
+  oneof node {
+    AndNode and = 1;
+    OrNode or = 2;
+    NotNode not = 3;
+    ComparisonNode comparison = 4;
+  }
+}
+
+message AndNode {
+  repeated ASTNode children = 1;
+}
+
+message OrNode {
+  repeated ASTNode children = 1;
+}
+
+message NotNode {
+  ASTNode child = 1;
+}
+
+// ComparisonNode represents a leaf node that performs a check on a field.
+message ComparisonNode {
+  enum Operator {
+    UNKNOWN = 0;
+    EQ = 1;         // ==
+    NEQ = 2;        // !=
+    IN = 3;         // IN [list]
+    GT = 4;         // >
+    LT = 5;         // <
+    GTE = 6;        // >=
+    LTE = 7;        // <=
+  }
+
+  string field = 1;     // e.g., "owner_id", "status"
+  Operator operator = 2;
+  string value = 3;     // JSON encoded value (string, number, array for IN)
+}
+
+// ----------------------------------------------------------------------------
+// 2. Data Plane API (Rust) -> Handled by gRPC requests from Client/Proxy
+// ----------------------------------------------------------------------------
+
+message CheckPermissionRequest {
+  string policy_id = 1;
+  string tenant_id = 2;
+  // Execution context mapping key -> JSON encoded value
+  // Given fields like user_id=123, role=admin.
+  map<string, string> context = 3; 
+}
+
+message CheckPermissionResponse {
+  bool allowed = 1;
+  string reason = 2; // e.g., "Policy 123 matched" or "Not allowed"
+}
+
+message TranslateASTRequest {
+  ASTNode ast = 1;
+  string tenant_id = 2;
+}
+
+message TranslateASTResponse {
+  string sql_where_clause = 1;
+  // Optional bind parameters if sea-query generates them separately 
+  // (e.g., $1, $2 with corresponding values).
+  repeated string parameters = 2; 
+}
+
+service DataPlaneService {
+  // Evaluates a permission request against the cached policy.
+  rpc CheckPermission(CheckPermissionRequest) returns (CheckPermissionResponse);
+  
+  // Translates an AST into a safe SQL WHERE clause for data filtering.
+  rpc TranslateAST(TranslateASTRequest) returns (TranslateASTResponse);
+}
+
+// ----------------------------------------------------------------------------
+// 3. Control Plane API (Go) -> Serves internal data to Rust Data Plane
+// ----------------------------------------------------------------------------
+
+message GetPoliciesRequest {
+  string policy_id = 1;
+}
+
+message GetPoliciesResponse {
+  bool found = 1;
+  ASTNode ast = 2;
+}
+
+service ControlPlaneInternalService {
+  // Called by the Rust Data Plane on an L1/L2 Cache miss.
+  rpc GetPolicies(GetPoliciesRequest) returns (GetPoliciesResponse);
+}
