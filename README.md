@@ -1,25 +1,164 @@
 # AuthZ Engine Monorepo
 
-A high-performance, decoupled Authorization Engine built using a Modular Monolith **Go Control Plane** and a zero-latency **Rust Data Plane** sidecar.
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8.svg)](https://go.dev/)
+[![Rust](https://img.shields.io/badge/Rust-1.75%2B-000000.svg)](https://www.rust-lang.org/)
+[![gRPC](https://img.shields.io/badge/API-gRPC-244c5a.svg)](https://grpc.io/)
+
+High-performance authorization engine with:
+- **Go Control Plane** for policy/tenant/role management.
+- **Rust Data Plane** for low-latency permission evaluation.
+- **Shared protobuf contract** for strict interoperability.
+
+---
+
+## Table of contents
+- [Why this project exists](#why-this-project-exists)
+- [Architecture](#architecture)
+- [Core features](#core-features)
+- [Repository layout](#repository-layout)
+- [Prerequisites](#prerequisites)
+- [Quick start (local)](#quick-start-local)
+- [Configuration](#configuration)
+- [API surface](#api-surface)
+- [How caching works](#how-caching-works)
+- [Documentation](#documentation)
+- [Development commands](#development-commands)
+- [Roadmap](#roadmap)
+
+## Why this project exists
+Most systems need both:
+1. **Flexible policy management** (CRUD, schema evolution, observability), and
+2. **Fast runtime authorization checks** (minimal latency per request).
+
+AuthZ Engine separates these concerns into two planes to optimize both paths.
 
 ## Architecture
 
-1. **Go Control Plane**: Admin REST API (`chi`) to manage tenants, roles, and policies. It publishes changes to Redis Pub/Sub. Dual-protocol with an internal gRPC service (`ControlPlaneInternalService`) for fetching missed cache entries.
-2. **Rust Data Plane**: High-performance gRPC server (`Tonic`) that evaluates `CheckPermission` queries. Caches policies using `moka` (L1) and `redis` (L2). Safely translates AST queries to dynamic SQL via `sea-query`. Subscribes to Redis for cache invalidation events.
-3. **Protobuf Contracts**: Single source of truth defining `ASTNode` structures and the communication surfaces between Go and Rust.
+```mermaid
+flowchart LR
+	 Client[Client / API Gateway] -->|CheckPermission gRPC| DP[Rust Data Plane]
+	 Admin[Admin/API Caller] -->|REST| CP[Go Control Plane]
+	 DP -->|Cache miss gRPC| CP
+	 CP --> PG[(PostgreSQL)]
+	 CP -->|Publish invalidation| Redis[(Redis Pub/Sub + L2 Cache)]
+	 DP --> Redis
+	 DP --> L1[(Moka L1 Cache)]
+```
 
-## Technology Stack
+### Components
+- **Control Plane (Go):**
+  - REST endpoints for tenants, roles, and policies.
+  - Internal gRPC endpoint `ControlPlaneInternalService.GetPolicies`.
+  - Persists to PostgreSQL and publishes cache invalidation events to Redis.
+- **Data Plane (Rust):**
+  - gRPC endpoints: `CheckPermission`, `TranslateAST`.
+  - L1 in-memory cache (Moka) + L2 distributed cache (Redis).
+  - Fallback to Control Plane on cache miss.
+  - In-memory AST evaluator and SQL translation with safe bindings.
+- **Contracts (Proto):**
+  - Single source of truth for AST structure and inter-service APIs.
 
-- **Go 1.22+**: `chi` (REST), `google.golang.org/grpc`, `pgx/v5` (Neon DB connect), `golang-migrate`, `zap`, `viper`.
-- **Rust 1.75+**: `tonic/prost` (gRPC), `axum` (optional metrics/health checks), `serde`, `moka`/`redis` (caching), `sea-query` (parameterized SQL building), `tokio`.
-- **Database**: PostgreSQL (Neon-compatible) with JSONB AST columns + GIN Indexes. 
-- **Caching/PubSub**: Redis L2 Cache + invalidation listener channel.
+## Core features
+- Multi-tenant authorization model.
+- RBAC primitives (roles, role permissions).
+- ABAC policy engine with AST-based conditions.
+- Dynamic AST-to-SQL translation with field whitelist.
+- Dual-layer caching with Redis-based invalidation.
+- Structured logging and request correlation support.
 
-## Directory Structure
+## Repository layout
+```text
+contracts/      # protobuf contract (authz_ast.proto)
+control-plane/  # Go service: REST admin + internal gRPC
+data-plane/     # Rust service: runtime authorization engine
+docs/           # detailed architecture and source-code analysis
+```
 
-- `contracts/`: Single source of truth gRPC Protobuf definition (`authz_ast.proto`).
-- `control-plane/`: The Go API managing persistent logic.
-- `data-plane/`: The Rust sidecar managing real-time validations.
-- `.agent/rules/`: Enforced rules (Correlation ID passing, Secure Coding, No cross-module querying).
-- `.gitignore` & `.env.example`: Monorepo root configuration points.
-# rbac_abac
+## Prerequisites
+- Go 1.22+
+- Rust 1.75+
+- Docker + Docker Compose
+- Protobuf compiler (`protoc`) if regenerating contracts
+
+## Quick start (local)
+
+1. Start infrastructure:
+	- PostgreSQL
+	- Redis
+
+2. Configure environment:
+	- Copy `.env.example` to `.env`
+	- Adjust values if needed
+
+3. Start Control Plane:
+	- from `control-plane/`: run service (or use Makefile)
+
+4. Start Data Plane:
+	- from `data-plane/`: run `cargo run`
+
+5. Send gRPC permission checks to Data Plane on `DATA_PLANE_GRPC_PORT` (default `50052`).
+
+## Configuration
+Environment variables (see `.env.example`):
+- `APP_ENV`
+- `DATABASE_URL`
+- `REDIS_URL`
+- `CONTROL_PLANE_HTTP_PORT`
+- `CONTROL_PLANE_GRPC_PORT`
+- `DATA_PLANE_GRPC_PORT`
+
+## API surface
+
+### Control Plane REST (`/api/v1`)
+- `POST /tenants`
+- `GET /tenants/{tenantID}`
+- `POST /roles`
+- `POST /roles/{roleID}/permissions`
+- `POST /policies`
+- `GET /policies/{policyID}`
+- `DELETE /policies/{policyID}`
+
+### Data Plane gRPC
+- `DataPlaneService.CheckPermission`
+- `DataPlaneService.TranslateAST`
+
+### Control Plane internal gRPC
+- `ControlPlaneInternalService.GetPolicies`
+
+## How caching works
+1. Data Plane checks L1 (Moka).
+2. On miss, checks L2 (Redis).
+3. On miss, fetches from Control Plane gRPC.
+4. Policy changes in Control Plane publish invalidation events.
+5. Data Plane subscriber evicts stale entries in both L1 and L2.
+
+## Documentation
+Detailed technical documents are in [docs/README.md](docs/README.md):
+- Architecture walkthrough
+- Flowcharts and sequence diagrams
+- Security/performance review
+- File-by-file source map
+- Concepts and syntax glossary
+
+## Development commands
+
+### Control Plane (`control-plane/Makefile`)
+- `make run`
+- `make build`
+- `make test`
+- `make lint`
+- `make migrate-up`
+- `make migrate-down`
+- `make proto`
+
+### Data Plane
+- Build: `cargo build`
+- Run: `cargo run`
+- Test: `cargo test`
+
+## Roadmap
+- Add strong request validation (policy AST schema checks).
+- Add authentication/rate-limiting for admin APIs.
+- Add TLS/mTLS for internal gRPC in production.
+- Add metrics dashboard (cache hit ratio, fallback rate, invalidation lag).
