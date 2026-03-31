@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/spf13/viper"
@@ -13,6 +14,30 @@ type AppConfig struct {
 	GRPCPort    string `mapstructure:"CONTROL_PLANE_GRPC_PORT"`
 	AppEnv      string `mapstructure:"APP_ENV"`
 	AdminAPIKey string `mapstructure:"ADMIN_API_KEY"`
+}
+
+func (c *AppConfig) Validate() error {
+	if c.DatabaseURL == "" {
+		return fmt.Errorf("DATABASE_URL is required")
+	}
+
+	if c.RedisURL == "" {
+		return fmt.Errorf("REDIS_URL is required")
+	}
+
+	if c.HTTPPort == "" {
+		return fmt.Errorf("CONTROL_PLANE_HTTP_PORT is required")
+	}
+
+	if c.GRPCPort == "" {
+		return fmt.Errorf("CONTROL_PLANE_GRPC_PORT is required")
+	}
+
+	if c.AppEnv == "production" && c.AdminAPIKey == "" {
+		return fmt.Errorf("ADMIN_API_KEY must be provided in production")
+	}
+
+	return nil
 }
 
 func Load() *AppConfig {
@@ -32,6 +57,10 @@ func Load() *AppConfig {
 	var cfg AppConfig
 	if err := viper.Unmarshal(&cfg); err != nil {
 		log.Fatalf("Failed to decode config: %v", err)
+	}
+
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("Invalid config: %v", err)
 	}
 
 	return &cfg

@@ -73,10 +73,20 @@ Each cycle uses:
   - Added fallback latency aggregate metrics and exported average latency gauge.
   - Added AST depth guardrails in evaluator and SQL translation to prevent recursion abuse.
   - Added regression tests for deep AST rejection/denial behavior.
+  - Added production-oriented data-plane startup validation (Redis connectivity, timeout bounds, host/port sanity checks).
+  - Improved data-plane observability UX with root endpoint discovery and structured probe payloads (`service`, `status`, `uptime_seconds`).
+  - Added control-plane `/health` and dependency-aware `/ready` endpoints for production readiness checks.
+  - Added centralized control-plane config validation (required env checks + production API key requirement).
+  - Added stricter production Redis host guard in data-plane startup validation.
+  - Refactored data-plane startup settings into a centralized typed config module with validation tests.
+  - Hardened data-plane config rules with APP_ENV allowlist validation and mandatory `rediss://` Redis in production.
+  - Implemented optional OTLP tracing exporter path with startup-safe fallback to stdout tracing.
+  - Added OTLP config validation (`OTEL_EXPORTER_OTLP_ENDPOINT` scheme + non-empty `OTEL_SERVICE_NAME`) and regression tests.
+  - Added configurable OTEL trace sampling ratio and production-safe HTTPS-only OTLP endpoint guard.
 - Blocked:
   - Go runtime validation blocked in this environment (`go` not installed).
 
 ## Next cycle focus
 1. Add integration tests for control-plane handler validation paths once Go toolchain is available.
 2. Add middleware tests for admin auth (`disabled`, `missing_key`, `invalid_key`, `authorized`) once Go toolchain is available.
-3. Add optional OpenTelemetry exporter path for external metrics systems.
+3. Add OTEL propagation interoperability checks and collector retry/backoff tuning profile.

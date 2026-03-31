@@ -67,6 +67,15 @@ For every cycle, select and apply:
    - Data-plane gRPC input guardrails and invalid-request metrics.
    - Cross-service request ID propagation and fallback latency telemetry.
    - AST depth guardrails with regression tests for nested policy safety.
+   - Data-plane production startup validation for safer deployments.
+   - Observability endpoint UX improvements with discovery root and structured probes.
+   - Control-plane liveness/readiness endpoints with dependency checks.
+   - Centralized startup config validation and stricter production host guards.
+   - Data-plane centralized typed config loader with validation tests.
+   - Data-plane config hardening with APP_ENV allowlist and production `rediss://` Redis requirement.
+   - Optional OpenTelemetry OTLP tracing exporter path with startup-safe stdout fallback.
+   - OTLP config validation and regression tests (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`).
+   - OTEL sampling ratio support (`OTEL_TRACES_SAMPLER_RATIO`) and HTTPS-only OTLP endpoint policy in production.
 - Next:
    - Go test coverage once toolchain is present.
-   - Optional OpenTelemetry exporter path.
+   - Add OTEL propagation compatibility checks and retry/backoff tuning profile.

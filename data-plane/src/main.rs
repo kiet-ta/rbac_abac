@@ -1,15 +1,16 @@
 mod cache;
+mod config;
 mod engine;
 mod metrics;
+mod observability;
 mod server;
 mod translator;
 
-use std::env;
 use std::net::SocketAddr;
 use tokio::signal;
 use tokio::time::{interval, Duration};
 use tonic::transport::Server;
-use tracing::{info, Level};
+use tracing::info;
 
 // Import generated types from tonic
 pub mod authzpb {
@@ -19,39 +20,46 @@ pub mod authzpb {
 use crate::cache::l1_moka::MokaCache;
 use crate::cache::l2_redis::RedisWrapper;
 use crate::cache::invalidation;
+use crate::config::AppConfig;
 use crate::metrics::http::run_metrics_server;
 use crate::metrics::snapshot as metrics_snapshot;
+use crate::observability::{init_tracing, shutdown_tracing, TracingMode};
 use crate::server::handlers::AuthzServiceHandler;
 use authzpb::data_plane_service_server::DataPlaneServiceServer;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Initialize tracing
-    tracing_subscriber::fmt()
-        .with_max_level(Level::INFO)
-        .init();
+    // 1. Load and validate startup config
+    let cfg = AppConfig::from_env().map_err(|e| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("Invalid configuration: {}", e))
+    })?;
 
-    info!("Starting AuthZ Rust Data Plane...");
+    // 2. Initialize tracing (stdout by default, OTLP when configured)
+    let tracing_mode = init_tracing(&cfg)?;
+    info!(
+        app_env = cfg.app_env,
+        otel_enabled = matches!(tracing_mode, TracingMode::Otlp),
+        "Starting AuthZ Rust Data Plane"
+    );
 
-    // 2. Build L1 Moka Cache (In-Memory)
+    // 3. Build L1 Moka Cache (In-Memory)
     let l1_cache = MokaCache::new(10_000, 60 * 5); // 10k items, 5 mins TTL
     info!("L1 Moka Cache initialized");
 
-    // 3. Connect to L2 Redis
-    let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:6379".to_string());
-    let redis_client = redis::Client::open(redis_url.clone())?;
+    // 4. Connect to L2 Redis
+    let redis_client = redis::Client::open(cfg.redis_url.clone())?;
+    let mut redis_health_conn = redis_client.get_multiplexed_async_connection().await?;
+    let _: String = redis::cmd("PING").query_async(&mut redis_health_conn).await?;
     let rdb = RedisWrapper::new(redis_client.clone());
     info!("L2 Redis connection established");
 
-    // 4. Connect to Go Control Plane (for Cache Misses)
-    let go_grpc_port = env::var("CONTROL_PLANE_GRPC_PORT").unwrap_or_else(|_| "50051".to_string());
-    let go_grpc_url = format!("http://localhost:{}", go_grpc_port);
-    let fallback_timeout_ms = env::var("CONTROL_PLANE_FALLBACK_TIMEOUT_MS")
-        .unwrap_or_else(|_| "2000".to_string())
-        .parse::<u64>()
-        .unwrap_or(2000);
+    // 5. Connect to Go Control Plane (for Cache Misses)
+    let go_grpc_url = cfg.control_plane_grpc_url();
+    let metrics_http_port = cfg.data_plane_metrics_port;
+    let data_plane_grpc_port = cfg.data_plane_grpc_port;
+    let fallback_timeout_ms = cfg.control_plane_fallback_timeout_ms;
     
-    // 5. Spawn Tokio background task for Redis Pub/Sub Cache Invalidation
+    // 6. Spawn Tokio background task for Redis Pub/Sub Cache Invalidation
     let subscriber_client = redis_client.clone();
     let cache_ref = l1_cache.clone();
     let l2_ref = rdb.clone();
@@ -85,20 +93,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let metrics_http_port = env::var("DATA_PLANE_METRICS_PORT")
-        .unwrap_or_else(|_| "9090".to_string())
-        .parse::<u16>()
-        .unwrap_or(9090);
-
     tokio::spawn(async move {
         run_metrics_server(metrics_http_port).await;
     });
 
-    // 6. Build and Start Tonic gRPC Server
-    let addr: SocketAddr = env::var("DATA_PLANE_GRPC_PORT")
-        .unwrap_or_else(|_| "50052".to_string())
-        .parse()
-        .unwrap();
+    // 7. Build and Start Tonic gRPC Server
+    let addr: SocketAddr = format!("0.0.0.0:{}", data_plane_grpc_port).parse()?;
     let addr_str = format!("0.0.0.0:{}", addr.port());
 
     let authz_handler = AuthzServiceHandler::new(
@@ -118,6 +118,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     info!("Server shutdown cleanly");
+    shutdown_tracing();
 
     Ok(())
 }

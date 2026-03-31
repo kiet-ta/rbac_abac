@@ -12,6 +12,7 @@ import (
 
 	"github.com/authz-engine/control-plane/internal/core/config"
 	"github.com/authz-engine/control-plane/internal/core/db"
+	"github.com/authz-engine/control-plane/internal/core/health"
 	"github.com/authz-engine/control-plane/internal/core/logger"
 	"github.com/authz-engine/control-plane/internal/core/security"
 	"github.com/authz-engine/control-plane/internal/modules/abac"
@@ -87,6 +88,8 @@ func main() {
 	r.Use(security.HeadersMiddleware)
 	r.Use(logger.Middleware(log)) // Custom zap middleware logging request ID
 	r.Use(middleware.Recoverer)
+	r.Get("/health", health.LivenessHandler())
+	r.Get("/ready", health.ReadinessHandler(pool, rdb))
 	r.Get("/metrics", security.MetricsHandler)
 
 	r.Route("/api/v1", func(r chi.Router) {

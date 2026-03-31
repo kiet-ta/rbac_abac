@@ -29,6 +29,9 @@ sea-query = "0.30"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 tracing-opentelemetry = "0.22"
+opentelemetry = "0.21"
+opentelemetry_sdk = { version = "0.21", features = ["rt-tokio"] }
+opentelemetry-otlp = { version = "0.14", features = ["grpc-tonic"] }
 
 [build-dependencies]
 tonic-build = "0.11"

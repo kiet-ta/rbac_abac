@@ -2,6 +2,7 @@ use tonic::{Request, Response, Status};
 use tonic::transport::{Channel, Endpoint};
 use tracing::{info, info_span, Instrument};
 use std::time::{Duration, Instant};
+use tokio::time::sleep;
 
 use crate::authzpb::{
     data_plane_service_server::DataPlaneService,
@@ -27,6 +28,8 @@ pub struct AuthzServiceHandler {
     l2_cache: RedisWrapper,
     control_plane_channel: Channel,
     fallback_timeout: Duration,
+    fallback_retries: u8,
+    fallback_backoff_ms: u64,
 }
 
 impl AuthzServiceHandler {
@@ -35,6 +38,8 @@ impl AuthzServiceHandler {
         l2: RedisWrapper, 
         go_url: String,
         fallback_timeout: Duration,
+        fallback_retries: u8,
+        fallback_backoff_ms: u64,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let endpoint = Endpoint::from_shared(go_url)?;
         let control_plane_channel = endpoint.connect_lazy();
@@ -44,61 +49,113 @@ impl AuthzServiceHandler {
             l2_cache: l2,
             control_plane_channel,
             fallback_timeout,
+            fallback_retries,
+            fallback_backoff_ms,
         })
     }
 
     // Helper: Dual Layer Cache + Fallback to Go HTTP/gRPC
-    async fn fetch_policy_ast(&self, policy_id: &str, req_id: &str) -> Result<AstNode, Status> {
+    async fn fetch_policy_ast(&self, policy_id: &str, req_id: &str, traceparent: Option<&str>) -> Result<AstNode, Status> {
+        let policy_log_ref = safe_policy_ref(policy_id);
+
         // 1. Check L1 Moka
         if let Some(ast) = self.l1_cache.get(policy_id).await {
             metrics::inc_cache_l1_hit();
-            info!("L1 Cache Hit for policy {}", policy_id);
+            info!(policy_ref = %policy_log_ref, "L1 cache hit");
             return Ok(ast);
         }
 
         // 2. Check L2 Redis
         if let Some(ast) = self.l2_cache.get(policy_id).await {
             metrics::inc_cache_l2_hit();
-            info!("L2 Cache Hit for policy {}", policy_id);
+            info!(policy_ref = %policy_log_ref, "L2 cache hit");
             self.l1_cache.set(policy_id.to_string(), ast.clone()).await; // Populate L1
             return Ok(ast);
         }
 
         // 3. Fallback to Go Control Plane
         metrics::inc_cache_fallback();
-        info!("L1/L2 Cache Miss. Fetching policy {} from Go Control Plane", policy_id);
-        
-        let mut client = ControlPlaneInternalServiceClient::new(self.control_plane_channel.clone());
+        info!(policy_ref = %policy_log_ref, "L1/L2 cache miss; using control-plane fallback");
 
-        let mut req = tonic::Request::new(GetPoliciesRequest {
-            policy_id: policy_id.to_string(),
-        });
-        req.set_timeout(self.fallback_timeout);
-        if let Ok(metadata_value) = req_id.parse() {
-            req.metadata_mut().insert("x-request-id", metadata_value);
-        }
-        
-        let fallback_start = Instant::now();
-        let res = client.get_policies(req).await;
-        metrics::observe_cache_fallback_latency_ms(fallback_start.elapsed().as_millis() as u64);
+        for attempt in 0..=self.fallback_retries {
+            let mut client = ControlPlaneInternalServiceClient::new(self.control_plane_channel.clone());
 
-        let res = res.map_err(|e| {
-            metrics::inc_cache_fallback_error();
-            Status::internal(format!("Control plane fallback failed: {}", e))
-        })?.into_inner();
-        
-        if res.found {
-            if let Some(ast) = res.ast {
-                metrics::inc_cache_fallback_success();
-                // Populate L1 and L2
-                self.l1_cache.set(policy_id.to_string(), ast.clone()).await;
-                self.l2_cache.set(policy_id.to_string(), ast.clone()).await;
-                return Ok(ast);
+            let mut req = tonic::Request::new(GetPoliciesRequest {
+                policy_id: policy_id.to_string(),
+            });
+            req.set_timeout(self.fallback_timeout);
+            if let Ok(metadata_value) = req_id.parse() {
+                req.metadata_mut().insert("x-request-id", metadata_value);
+            }
+
+            if let Some(traceparent_value) = traceparent {
+                if let Ok(metadata_value) = traceparent_value.parse() {
+                    req.metadata_mut().insert("traceparent", metadata_value);
+                }
+            }
+
+            let fallback_start = Instant::now();
+            let res = client.get_policies(req).await;
+            metrics::observe_cache_fallback_latency_ms(fallback_start.elapsed().as_millis() as u64);
+
+            match res {
+                Ok(ok) => {
+                    let inner = ok.into_inner();
+                    if inner.found {
+                        if let Some(ast) = inner.ast {
+                            metrics::inc_cache_fallback_success();
+                            self.l1_cache.set(policy_id.to_string(), ast.clone()).await;
+                            self.l2_cache.set(policy_id.to_string(), ast.clone()).await;
+                            return Ok(ast);
+                        }
+                    }
+
+                    return Err(Status::not_found("Policy not found"));
+                }
+                Err(err) => {
+                    if should_retry(&err) && attempt < self.fallback_retries {
+                        metrics::inc_cache_fallback_retry();
+                        let wait_ms = backoff_for_attempt(self.fallback_backoff_ms, attempt);
+                        info!(
+                            attempt = attempt + 1,
+                            wait_ms,
+                            policy_ref = %policy_log_ref,
+                            "Control-plane fallback failed; retrying"
+                        );
+                        sleep(Duration::from_millis(wait_ms)).await;
+                        continue;
+                    }
+
+                    metrics::inc_cache_fallback_error();
+                    return Err(Status::internal(format!("Control plane fallback failed: {}", err)));
+                }
             }
         }
 
-        Err(Status::not_found("Policy not found"))
+        Err(Status::internal("Control plane fallback exhausted retries"))
     }
+}
+
+fn should_retry(status: &Status) -> bool {
+    matches!(
+        status.code(),
+        tonic::Code::Unavailable
+            | tonic::Code::DeadlineExceeded
+            | tonic::Code::ResourceExhausted
+            | tonic::Code::Internal
+    )
+}
+
+fn backoff_for_attempt(base_ms: u64, attempt: u8) -> u64 {
+    let shift = (attempt as u32).min(6);
+    let multiplier = 1u64 << shift;
+    let calculated = base_ms.saturating_mul(multiplier);
+    calculated.min(2_000)
+}
+
+fn safe_policy_ref(policy_id: &str) -> String {
+    let prefix: String = policy_id.chars().take(8).collect();
+    format!("{}... (len={})", prefix, policy_id.chars().count())
 }
 
 #[tonic::async_trait]
@@ -114,6 +171,12 @@ impl DataPlaneService for AuthzServiceHandler {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("unknown")
             .to_string();
+
+        let traceparent = request
+            .metadata()
+            .get("traceparent")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.to_string());
             
         // Create an OpenTelemetry Span using the correlation trace ID
         let span = info_span!("check_permission", request_id = %req_id);
@@ -149,9 +212,11 @@ impl DataPlaneService for AuthzServiceHandler {
                 }
             }
 
-            info!("Validating permission for policy {}", req.policy_id);
+            info!(policy_ref = %safe_policy_ref(&req.policy_id), "Validating permission request");
 
-            let ast = self.fetch_policy_ast(&req.policy_id, &req_id).await?;
+            let ast = self
+                .fetch_policy_ast(&req.policy_id, &req_id, traceparent.as_deref())
+                .await?;
             
             // Execute the rule engine in-memory
             let allowed = evaluate_ast(&ast, &req.context);
@@ -203,5 +268,32 @@ impl DataPlaneService for AuthzServiceHandler {
         }
         .instrument(span)
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{backoff_for_attempt, should_retry};
+    use tonic::{Code, Status};
+
+    #[test]
+    fn should_retry_transient_statuses() {
+        assert!(should_retry(&Status::new(Code::Unavailable, "down")));
+        assert!(should_retry(&Status::new(Code::DeadlineExceeded, "timeout")));
+        assert!(should_retry(&Status::new(Code::ResourceExhausted, "busy")));
+    }
+
+    #[test]
+    fn should_not_retry_client_errors() {
+        assert!(!should_retry(&Status::new(Code::InvalidArgument, "bad request")));
+        assert!(!should_retry(&Status::new(Code::NotFound, "missing")));
+    }
+
+    #[test]
+    fn backoff_is_capped() {
+        assert_eq!(backoff_for_attempt(100, 0), 100);
+        assert_eq!(backoff_for_attempt(100, 1), 200);
+        assert_eq!(backoff_for_attempt(100, 2), 400);
+        assert_eq!(backoff_for_attempt(1000, 4), 2000);
     }
 }

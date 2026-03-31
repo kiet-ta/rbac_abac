@@ -106,10 +106,27 @@ Environment variables (see `.env.example`):
 - `REDIS_URL`
 - `CONTROL_PLANE_HTTP_PORT`
 - `CONTROL_PLANE_GRPC_PORT`
+- `CONTROL_PLANE_GRPC_HOST` (default `localhost`)
 - `DATA_PLANE_GRPC_PORT`
 - `DATA_PLANE_METRICS_PORT` (default `9090`)
 - `CONTROL_PLANE_FALLBACK_TIMEOUT_MS` (default `2000`)
 - `ADMIN_API_KEY` (required in production for admin REST APIs)
+- `OTEL_EXPORTER_OTLP_ENDPOINT` (optional OTLP collector endpoint, e.g. `http://otel-collector:4317`)
+- `OTEL_SERVICE_NAME` (optional service name for traces, default `authz-data-plane`)
+- `OTEL_TRACES_SAMPLER_RATIO` (optional ratio in `[0.0..1.0]`, default `1.0`)
+
+Production startup safeguards:
+- Data-plane enforces `APP_ENV` allowlist (`development`, `test`, `staging`, `production`).
+- Data-plane validates `CONTROL_PLANE_FALLBACK_TIMEOUT_MS` range (`100..10000`).
+- Data-plane requires different values for gRPC and metrics ports.
+- Data-plane verifies Redis connectivity during startup.
+- In production, `CONTROL_PLANE_GRPC_HOST` cannot be `localhost`.
+- In production, `REDIS_URL` cannot target localhost/127.0.0.1.
+- In production, `REDIS_URL` must use `rediss://`.
+- If `OTEL_EXPORTER_OTLP_ENDPOINT` is configured, data-plane enables OTLP tracing export.
+- In production, OTLP endpoint must use `https://`.
+- Control-plane performs startup config validation for required DB/Redis/port settings.
+- Data-plane uses a centralized typed config loader with validation and regression tests.
 
 ## API surface
 
@@ -132,15 +149,22 @@ Environment variables (see `.env.example`):
 
 ### Control Plane Observability
 - `GET /metrics` (Prometheus-style counters for admin auth middleware)
+- `GET /health` (liveness probe)
+- `GET /ready` (readiness probe with Postgres/Redis dependency checks)
 
 ### Data Plane gRPC
 - `DataPlaneService.CheckPermission`
 - `DataPlaneService.TranslateAST`
 
 ### Data Plane Observability
+- `GET /` on `DATA_PLANE_METRICS_PORT` (endpoint discovery)
 - `GET /metrics` on `DATA_PLANE_METRICS_PORT` (Prometheus-style runtime counters)
 - `GET /health` on `DATA_PLANE_METRICS_PORT` (liveness probe)
 - `GET /ready` on `DATA_PLANE_METRICS_PORT` (readiness probe)
+- Optional OTLP trace export when `OTEL_EXPORTER_OTLP_ENDPOINT` is set
+
+Probe UX conventions:
+- `health`/`ready` now return structured JSON with `service`, `status`, and `uptime_seconds`.
 
 ### Data Plane request guardrails
 - `CheckPermission` and `TranslateAst` enforce bounded input validation:
