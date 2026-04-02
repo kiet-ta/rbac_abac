@@ -183,6 +183,8 @@ Probe UX conventions:
 ### Cross-service tracing and fallback telemetry
 - Data-plane now propagates incoming `x-request-id` metadata when calling control-plane fallback gRPC.
 - Data-plane forwards W3C trace context metadata (`traceparent`, `tracestate`) and `baggage` with size guards.
+- Data-plane only forwards `traceparent` when it passes W3C format validation.
+- Data-plane validates `tracestate`/`baggage` member format before forwarding.
 - Fallback client errors returned to callers are sanitized to avoid leaking internal transport details.
 - Fallback latency is exported via:
 	- `authz_data_plane_cache_fallback_latency_ms_total`

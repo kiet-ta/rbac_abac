@@ -90,6 +90,7 @@ Each cycle uses:
   - Added trace metadata sanitation guards for `traceparent`/`tracestate`/`baggage` before fallback propagation.
   - Sanitized fallback error responses to avoid exposing internal transport details to callers.
   - Added configurable OTLP export timeout tuning with bounded validation for collector resiliency.
+  - Added strict W3C `traceparent` format validation before cross-service propagation.
 - Blocked:
   - Go runtime validation blocked in this environment (`go` not installed).
 

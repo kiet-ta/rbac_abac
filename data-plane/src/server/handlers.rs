@@ -190,7 +190,94 @@ fn sanitize_header(value: Option<&str>, max_len: usize) -> Option<String> {
     value
         .map(str::trim)
         .filter(|v| !v.is_empty() && v.len() <= max_len)
+        .filter(|v| !v.chars().any(|c| c.is_control()))
         .map(ToOwned::to_owned)
+}
+
+fn is_valid_traceparent(value: &str) -> bool {
+    let mut parts = value.split('-');
+
+    let version = match parts.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let trace_id = match parts.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let span_id = match parts.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let trace_flags = match parts.next() {
+        Some(v) => v,
+        None => return false,
+    };
+
+    if parts.next().is_some() {
+        return false;
+    }
+
+    is_hex(version, 2)
+        && is_hex(trace_id, 32)
+        && is_hex(span_id, 16)
+        && is_hex(trace_flags, 2)
+        && trace_id != "00000000000000000000000000000000"
+        && span_id != "0000000000000000"
+}
+
+fn is_hex(value: &str, expected_len: usize) -> bool {
+    value.len() == expected_len && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn is_valid_tracestate(value: &str) -> bool {
+    let members: Vec<&str> = value.split(',').map(str::trim).collect();
+    if members.is_empty() || members.len() > 32 {
+        return false;
+    }
+
+    members.iter().all(|member| {
+        let mut kv = member.splitn(2, '=');
+        let key = match kv.next() {
+            Some(v) if !v.is_empty() => v,
+            _ => return false,
+        };
+        let val = match kv.next() {
+            Some(v) if !v.is_empty() => v,
+            _ => return false,
+        };
+
+        key.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '*' | '/' | '@'))
+            && val.len() <= 256
+            && val
+                .chars()
+                .all(|c| c.is_ascii_graphic() && c != ',' && c != '=')
+    })
+}
+
+fn is_valid_baggage(value: &str) -> bool {
+    let members: Vec<&str> = value.split(',').map(str::trim).collect();
+    if members.is_empty() || members.len() > 64 {
+        return false;
+    }
+
+    members.iter().all(|member| {
+        let mut kv = member.splitn(2, '=');
+        let key = match kv.next() {
+            Some(v) if !v.is_empty() => v,
+            _ => return false,
+        };
+        let val = match kv.next() {
+            Some(v) if !v.is_empty() => v,
+            _ => return false,
+        };
+
+        key.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '*' | '/')
+        }) && val.len() <= 512
+            && val.chars().all(|c| c.is_ascii() && !c.is_control())
+    })
 }
 
 #[tonic::async_trait]
@@ -214,7 +301,15 @@ impl DataPlaneService for AuthzServiceHandler {
             .and_then(|v| v.to_str().ok())
             ,
             MAX_TRACEPARENT_LEN,
-        );
+        )
+        .and_then(|value| {
+            if is_valid_traceparent(&value) {
+                Some(value)
+            } else {
+                warn!("Rejected invalid traceparent metadata");
+                None
+            }
+        });
 
         let tracestate = sanitize_header(
             request
@@ -222,7 +317,15 @@ impl DataPlaneService for AuthzServiceHandler {
                 .get("tracestate")
                 .and_then(|v| v.to_str().ok()),
             MAX_TRACESTATE_LEN,
-        );
+        )
+        .and_then(|value| {
+            if is_valid_tracestate(&value) {
+                Some(value)
+            } else {
+                warn!("Rejected invalid tracestate metadata");
+                None
+            }
+        });
 
         let baggage = sanitize_header(
             request
@@ -230,7 +333,15 @@ impl DataPlaneService for AuthzServiceHandler {
                 .get("baggage")
                 .and_then(|v| v.to_str().ok()),
             MAX_BAGGAGE_LEN,
-        );
+        )
+        .and_then(|value| {
+            if is_valid_baggage(&value) {
+                Some(value)
+            } else {
+                warn!("Rejected invalid baggage metadata");
+                None
+            }
+        });
             
         // Create an OpenTelemetry Span using the correlation trace ID
         let span = info_span!("check_permission", request_id = %req_id);
@@ -333,7 +444,10 @@ impl DataPlaneService for AuthzServiceHandler {
 
 #[cfg(test)]
 mod tests {
-    use super::{backoff_for_attempt, sanitize_header, should_retry};
+    use super::{
+        backoff_for_attempt, is_valid_baggage, is_valid_traceparent, is_valid_tracestate,
+        sanitize_header, should_retry,
+    };
     use tonic::{Code, Status};
 
     #[test]
@@ -368,5 +482,54 @@ mod tests {
         assert!(sanitize_header(Some(""), 8).is_none());
         assert!(sanitize_header(Some("      "), 8).is_none());
         assert!(sanitize_header(Some("too-long-value"), 4).is_none());
+    }
+
+    #[test]
+    fn sanitize_header_rejects_control_chars() {
+        assert!(sanitize_header(Some("abc\nxyz"), 16).is_none());
+    }
+
+    #[test]
+    fn valid_traceparent_is_accepted() {
+        assert!(is_valid_traceparent(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        ));
+    }
+
+    #[test]
+    fn invalid_traceparent_is_rejected() {
+        assert!(!is_valid_traceparent("invalid-value"));
+        assert!(!is_valid_traceparent(
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01"
+        ));
+        assert!(!is_valid_traceparent(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"
+        ));
+    }
+
+    #[test]
+    fn valid_tracestate_is_accepted() {
+        assert!(is_valid_tracestate(
+            "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE"
+        ));
+    }
+
+    #[test]
+    fn invalid_tracestate_is_rejected() {
+        assert!(!is_valid_tracestate(""));
+        assert!(!is_valid_tracestate("bad entry"));
+        assert!(!is_valid_tracestate("UPPER=abc"));
+    }
+
+    #[test]
+    fn valid_baggage_is_accepted() {
+        assert!(is_valid_baggage("user_id=123,tenant_id=t-01"));
+    }
+
+    #[test]
+    fn invalid_baggage_is_rejected() {
+        assert!(!is_valid_baggage(""));
+        assert!(!is_valid_baggage("bad-member"));
+        assert!(!is_valid_baggage("user id=123"));
     }
 }

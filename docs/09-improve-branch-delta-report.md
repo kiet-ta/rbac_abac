@@ -106,6 +106,7 @@ File: [AuthZEngine/authz-engine-monorepo/data-plane/src/server/handlers.rs](Auth
 | `fetch_policy_ast()` | single fallback attempt | fallback có retry/backoff có cap |
 | request propagation | chỉ `x-request-id` | thêm `traceparent` propagation |
 | trace context propagation | chưa có guard độ dài | sanitize `traceparent`/`tracestate`/`baggage` theo max length trước khi forward |
+| traceparent conformance | chỉ pass-through theo metadata | validate format W3C `version-traceid-spanid-flags` trước khi forward |
 | policy logging | log trực tiếp policy id | dùng `safe_policy_ref()` (redacted/truncated) |
 | fallback error message | trả lỗi chứa chi tiết upstream | trả lỗi generic `Control plane fallback unavailable`, giữ chi tiết ở log nội bộ |
 | retry decision | chưa có | `should_retry()` theo gRPC status class |
@@ -207,6 +208,11 @@ flowchart LR
 - Tránh metadata abuse làm tăng memory/CPU chi phí không kiểm soát.
 - File: [AuthZEngine/authz-engine-monorepo/data-plane/src/server/handlers.rs](AuthZEngine/authz-engine-monorepo/data-plane/src/server/handlers.rs)
 
+5. Traceparent format conformance
+- Chỉ propagate `traceparent` nếu hợp lệ theo dạng W3C (`2-32-16-2` hex segments, non-zero trace/span id).
+- Giảm rủi ro trace poisoning và metadata lỗi lan truyền giữa services.
+- File: [AuthZEngine/authz-engine-monorepo/data-plane/src/server/handlers.rs](AuthZEngine/authz-engine-monorepo/data-plane/src/server/handlers.rs)
+
 ---
 
 ## 6) Scalability + performance delta
@@ -247,7 +253,7 @@ Merit KPI đề xuất:
 - Metrics test cập nhật metric retry
 
 Trạng thái hiện tại:
-- `cargo test`: pass 30 tests
+- `cargo test`: pass 33 tests
 - `go test`: blocked bởi thiếu Go toolchain trong môi trường hiện tại
 
 ---

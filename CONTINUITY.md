@@ -60,6 +60,7 @@ Done:
 - Added trace metadata sanitation guards for `traceparent`, `tracestate`, and `baggage` propagation.
 - Sanitized fallback error responses to avoid leaking internal upstream transport details.
 - Added OTLP export timeout tuning via config guardrails for collector resiliency.
+- Added strict W3C traceparent validation before cross-service trace metadata propagation.
 
 Now:
 - Continue iterative implementation for integration testing and OpenTelemetry exporter path.
@@ -131,5 +132,5 @@ Working set (files/ids/commands):
   - data-plane/src/observability.rs
   - data-plane/src/config.rs
 - Commands:
-  - `cargo test` (pass, includes 30 tests)
+  - `cargo test` (pass, includes 33 tests)
   - `go test ./...` (blocked: go not installed)

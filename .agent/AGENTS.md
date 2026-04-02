@@ -83,6 +83,7 @@ For every cycle, select and apply:
    - Added W3C trace context sanitation (`traceparent`, `tracestate`) and bounded `baggage` propagation.
    - Sanitized fallback upstream errors returned to callers to avoid leaking internal transport details.
    - Added bounded OTLP export timeout tuning (`OTEL_EXPORT_TIMEOUT_MS`) for collector resiliency.
+   - Added strict W3C `traceparent` format validation before fallback propagation.
 - Next:
    - Go test coverage once toolchain is present.
    - Add OTEL collector export resiliency tuning and trace-context conformance checks.
